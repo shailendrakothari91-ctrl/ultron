@@ -24,8 +24,13 @@ export async function searchYouTube(
     url.searchParams.set("q", query);
     url.searchParams.set("key", cfg.youtubeApiKey);
 
-    const resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8000) });
-    if (resp.ok) {
+    let resp: Response | null = null;
+    try {
+      resp = await fetch(url.toString(), { signal: AbortSignal.timeout(8000) });
+    } catch {
+      resp = null;
+    }
+    if (resp && resp.ok) {
       const json = (await resp.json()) as {
         items?: Array<{
           id?: { videoId?: string };

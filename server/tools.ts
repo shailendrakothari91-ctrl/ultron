@@ -37,6 +37,26 @@ import {
   updateLeadStatus,
   type B2BPlatform,
 } from "./services/b2b.js";
+import {
+  listEmails,
+  saveDraftEmail,
+  sendEmail,
+  syncEmailInbox,
+  type EmailFolder,
+} from "./services/email.js";
+import {
+  controlMediaAndVolume,
+  getClipboardText,
+  getSystemTelemetry,
+  launchTarget,
+  manageWindow,
+  powerAction,
+  runGuardedPowerShell,
+  searchLocalFiles,
+  setClipboardText,
+  setScreenBrightness,
+  takeScreenshot,
+} from "./services/system.js";
 
 export type HudModule =
   | "youtube"
@@ -46,7 +66,9 @@ export type HudModule =
   | "memory"
   | "instagram"
   | "indiamart"
-  | "tradeindia";
+  | "tradeindia"
+  | "email"
+  | "system";
 
 export interface ToolTrace {
   id: string;
@@ -362,7 +384,199 @@ export const ULTRON_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["action", "platform"],
     },
   },
+  {
+    name: "email_list",
+    description:
+      "List or search emails in Ultron's inbox, sent outbox, or drafts.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        folder: {
+          type: Type.STRING,
+          enum: ["inbox", "sent", "draft"],
+          description: "Optional folder filter.",
+        },
+        query: { type: Type.STRING, description: "Optional search keyword." },
+      },
+    },
+  },
+  {
+    name: "email_send",
+    description:
+      "Send an email via SMTP (or save a draft if saveAsDraft is true).",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        to: { type: Type.STRING, description: "Recipient email address." },
+        subject: { type: Type.STRING, description: "Email subject line." },
+        body: { type: Type.STRING, description: "Email body text." },
+        saveAsDraft: {
+          type: Type.BOOLEAN,
+          description: "True to save as a draft instead of sending.",
+        },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+  {
+    name: "email_sync_inbox",
+    description: "Sync recent inbox emails via IMAP when configured.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: "laptop_telemetry",
+    description:
+      "Read live laptop telemetry: CPU %, RAM usage, disk free space, battery %, and open app windows.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
+  {
+    name: "laptop_launch_app",
+    description:
+      "Open an application (chrome, edge, vscode, notepad, calculator, explorer, terminal, settings, spotify), a folder (desktop, downloads, documents), a file path, or a URL on the user's laptop.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description: "App name, folder name, file path, or URL.",
+        },
+      },
+      required: ["target"],
+    },
+  },
+  {
+    name: "laptop_media_volume",
+    description:
+      "Control laptop speaker volume, mute, media playback, or screen brightness.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          enum: [
+            "set_volume",
+            "mute",
+            "volume_up",
+            "volume_down",
+            "play_pause",
+            "next_track",
+            "prev_track",
+            "brightness",
+          ],
+        },
+        value: {
+          type: Type.INTEGER,
+          description: "0-100 percentage for set_volume or brightness.",
+        },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "laptop_window_power",
+    description:
+      "Focus or close a running app window, take a desktop screenshot, or lock/sleep the laptop.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          enum: ["focus", "close", "screenshot", "lock", "sleep", "shutdown", "restart"],
+        },
+        processName: {
+          type: Type.STRING,
+          description: "Process name (for focus/close, e.g. 'chrome', 'notepad').",
+        },
+        confirm: {
+          type: Type.BOOLEAN,
+          description: "Explicit confirmation required for shutdown or restart.",
+        },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "laptop_files_clipboard",
+    description:
+      "Search local files in Desktop/Downloads/Documents or read/write the Windows clipboard.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          enum: ["search_files", "get_clipboard", "set_clipboard"],
+        },
+        query: { type: Type.STRING, description: "Filename query or clipboard text." },
+        folder: {
+          type: Type.STRING,
+          description: "Optional folder scope: desktop, downloads, documents.",
+        },
+      },
+      required: ["action"],
+    },
+  },
+  {
+    name: "laptop_run_shell",
+    description:
+      "Execute a PowerShell command on the laptop (only works when Shell Access is armed in the Laptop HUD).",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        command: { type: Type.STRING, description: "PowerShell command to execute." },
+      },
+      required: ["command"],
+    },
+  },
 ];
+
+function convertSchemaToJsonSchema(schema: unknown): Record<string, unknown> {
+  if (!schema || typeof schema !== "object") {
+    return { type: "object", properties: {} };
+  }
+  const s = schema as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+
+  if (typeof s.type === "string") {
+    out.type = s.type.toLowerCase();
+  }
+  if (typeof s.description === "string") {
+    out.description = s.description;
+  }
+  if (Array.isArray(s.enum)) {
+    out.enum = s.enum;
+  }
+  if (Array.isArray(s.required)) {
+    out.required = s.required;
+  }
+  if (s.items) {
+    out.items = convertSchemaToJsonSchema(s.items);
+  }
+  if (s.properties && typeof s.properties === "object") {
+    const props: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(s.properties as Record<string, unknown>)) {
+      props[k] = convertSchemaToJsonSchema(v);
+    }
+    out.properties = props;
+  }
+  return out;
+}
+
+export function toOpenAITools() {
+  return ULTRON_TOOL_DECLARATIONS.map((fn) => ({
+    type: "function" as const,
+    function: {
+      name: fn.name || "",
+      description: fn.description || "",
+      parameters: convertSchemaToJsonSchema(fn.parameters),
+    },
+  }));
+}
 
 export async function dispatchTool(
   name: string,
@@ -838,6 +1052,261 @@ export async function dispatchTool(
             resultSummary: `Saved ${platform} lead: ${lead.buyer_name}`,
           },
           uiEffects: { activeModule: platform },
+        };
+      }
+
+      case "email_list": {
+        const folder = args.folder ? (String(args.folder) as EmailFolder) : undefined;
+        const query = args.query ? String(args.query) : undefined;
+        const emails = listEmails(folder, query);
+        return {
+          output: { count: emails.length, emails },
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "email",
+            status: "success",
+            resultSummary: `Listed ${emails.length} email(s)`,
+          },
+          uiEffects: { activeModule: "email" },
+        };
+      }
+
+      case "email_send": {
+        const to = String(args.to || "");
+        const subject = String(args.subject || "");
+        const body = String(args.body || "");
+        if (Boolean(args.saveAsDraft)) {
+          const draft = saveDraftEmail({ to, subject, body });
+          return {
+            output: { savedAsDraft: true, email: draft },
+            trace: {
+              id: traceId,
+              name,
+              args,
+              module: "email",
+              status: "success",
+              resultSummary: `Saved email draft to ${to}`,
+            },
+            uiEffects: { activeModule: "email" },
+          };
+        }
+        const res = await sendEmail({ to, subject, body });
+        return {
+          output: res,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "email",
+            status: "success",
+            resultSummary: `${res.mode === "smtp" ? "Sent" : "Queued"} email -> ${to}`,
+          },
+          uiEffects: { activeModule: "email" },
+        };
+      }
+
+      case "email_sync_inbox": {
+        const res = await syncEmailInbox(15);
+        return {
+          output: res,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "email",
+            status: "success",
+            resultSummary: res.connected
+              ? `Synced ${res.syncedCount} inbox email(s)`
+              : "Email IMAP not configured",
+          },
+          uiEffects: { activeModule: "email" },
+        };
+      }
+
+      case "laptop_telemetry": {
+        const stats = await getSystemTelemetry();
+        return {
+          output: { stats },
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: "success",
+            resultSummary: `CPU ${stats.cpuUsagePercent}% • RAM ${stats.ramUsedGB}/${stats.ramTotalGB}GB${
+              stats.batteryPercent !== null ? ` • Batt ${stats.batteryPercent}%` : ""
+            }`,
+          },
+          uiEffects: { activeModule: "system" },
+        };
+      }
+
+      case "laptop_launch_app": {
+        const target = String(args.target || "");
+        const res = await launchTarget(target);
+        return {
+          output: res,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: "success",
+            resultSummary: `Launched ${res.launched}`,
+          },
+          uiEffects: { activeModule: "system" },
+        };
+      }
+
+      case "laptop_media_volume": {
+        const action = String(args.action || "mute");
+        const val = typeof args.value === "number" ? args.value : undefined;
+        const res =
+          action === "brightness"
+            ? await setScreenBrightness(val ?? 70)
+            : await controlMediaAndVolume({
+                action: action as
+                  | "mute"
+                  | "volume_up"
+                  | "volume_down"
+                  | "set_volume"
+                  | "play_pause"
+                  | "next_track"
+                  | "prev_track",
+                value: val,
+              });
+        return {
+          output: res,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: "success",
+            resultSummary: res.message,
+          },
+          uiEffects: { activeModule: "system" },
+        };
+      }
+
+      case "laptop_window_power": {
+        const action = String(args.action || "screenshot");
+        if (action === "screenshot") {
+          const shot = await takeScreenshot();
+          return {
+            output: shot,
+            trace: {
+              id: traceId,
+              name,
+              args,
+              module: "system",
+              status: "success",
+              resultSummary: `Screenshot saved`,
+            },
+            uiEffects: { activeModule: "system" },
+          };
+        }
+        if (action === "focus" || action === "close") {
+          const res = await manageWindow({
+            action,
+            processName: String(args.processName || ""),
+          });
+          return {
+            output: res,
+            trace: {
+              id: traceId,
+              name,
+              args,
+              module: "system",
+              status: "success",
+              resultSummary: res.message,
+            },
+            uiEffects: { activeModule: "system" },
+          };
+        }
+        const pwr = await powerAction({
+          action: action as "lock" | "sleep" | "shutdown" | "restart",
+          confirm: Boolean(args.confirm),
+        });
+        return {
+          output: pwr,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: "success",
+            resultSummary: pwr.message,
+          },
+          uiEffects: { activeModule: "system" },
+        };
+      }
+
+      case "laptop_files_clipboard": {
+        const action = String(args.action || "search_files");
+        if (action === "get_clipboard") {
+          const text = await getClipboardText();
+          return {
+            output: { clipboard: text },
+            trace: {
+              id: traceId,
+              name,
+              args,
+              module: "system",
+              status: "success",
+              resultSummary: `Read clipboard (${text.length} chars)`,
+            },
+            uiEffects: { activeModule: "system" },
+          };
+        }
+        if (action === "set_clipboard") {
+          await setClipboardText(String(args.query || ""));
+          return {
+            output: { copied: true },
+            trace: {
+              id: traceId,
+              name,
+              args,
+              module: "system",
+              status: "success",
+              resultSummary: "Updated clipboard",
+            },
+            uiEffects: { activeModule: "system" },
+          };
+        }
+        const matches = searchLocalFiles(
+          String(args.query || ""),
+          args.folder ? String(args.folder) : undefined
+        );
+        return {
+          output: { count: matches.length, files: matches },
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: "success",
+            resultSummary: `Found ${matches.length} local file(s)`,
+          },
+          uiEffects: { activeModule: "system" },
+        };
+      }
+
+      case "laptop_run_shell": {
+        const res = await runGuardedPowerShell(String(args.command || ""));
+        return {
+          output: res,
+          trace: {
+            id: traceId,
+            name,
+            args,
+            module: "system",
+            status: res.allowed ? "success" : "error",
+            resultSummary: res.allowed ? "PowerShell command executed" : "Shell locked (Safe Mode)",
+          },
+          uiEffects: { activeModule: "system" },
         };
       }
 

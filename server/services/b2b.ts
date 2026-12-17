@@ -137,7 +137,13 @@ export async function syncPlatformLeads(platform: B2BPlatform): Promise<{
       formatIndiaMartDate(end)
     )}`;
 
-    const resp = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    let resp: Response;
+    try {
+      resp = await fetch(url, { signal: AbortSignal.timeout(12000) });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "IndiaMART connection error";
+      throw new Error(msg.replace(/glusr_crm_key=[^&\s"']+/gi, "glusr_crm_key=[REDACTED]"));
+    }
     const json = (await resp.json()) as {
       STATUS?: string;
       MESSAGE?: string;
@@ -191,7 +197,13 @@ export async function syncPlatformLeads(platform: B2BPlatform): Promise<{
     cfg.tradeindiaApiKey
   )}&from_date=${fromDate}&to_date=${toDate}`;
 
-  const resp = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  let resp: Response;
+  try {
+    resp = await fetch(url, { signal: AbortSignal.timeout(12000) });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "TradeIndia connection error";
+    throw new Error(msg.replace(/((?:key|userid|profile_id)=)[^&\s"']+/gi, "$1[REDACTED]"));
+  }
   const text = await resp.text();
   let rows: Array<Record<string, string>> = [];
   try {

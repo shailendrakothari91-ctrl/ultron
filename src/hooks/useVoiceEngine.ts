@@ -36,6 +36,7 @@ export function useVoiceEngine({
   const [isListening, setIsListening] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [interimText, setInterimText] = useState("");
+  const [voiceError, setVoiceError] = useState("");
   const [audioLevel, setAudioLevel] = useState(0);
   const [voiceBackend, setVoiceBackend] = useState<"elevenlabs" | "browser">(
     elevenLabsConfigured ? "elevenlabs" : "browser"
@@ -240,23 +241,14 @@ export function useVoiceEngine({
         webkitSpeechRecognition?: new () => SpeechRecognitionInstance;
       };
       const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
-      if (!SpeechRec) return;
+      if (!SpeechRec) {
+        setVoiceError("Voice input requires Chrome or Edge.");
+        return;
+      }
 
+      setVoiceError("");
       stopSpeaking();
       stopListening();
-
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        micStreamRef.current = stream;
-        const ctx = ensureAudioCtx();
-        const src = ctx.createMediaStreamSource(stream);
-        const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        src.connect(analyser);
-        startAnalyserLoop(analyser);
-      } catch {
-        // mic visualizer optional if permission denied or virtual device
-      }
 
       const rec = new SpeechRec();
       rec.continuous = continuous || wakeRef.current;
@@ -295,7 +287,11 @@ export function useVoiceEngine({
         }
       };
 
-      rec.onerror = () => {
+      rec.onerror = (ev) => {
+        const errCode = ev?.error || "speech-error";
+        if (errCode !== "no-speech" && errCode !== "aborted") {
+          setVoiceError(`Mic/Speech error: ${errCode}`);
+        }
         if (!wakeRef.current) {
           stopListening();
         }
@@ -315,7 +311,33 @@ export function useVoiceEngine({
 
       recognitionRef.current = rec;
       setIsListening(true);
-      rec.start();
+      try {
+        rec.start();
+      } catch (err) {
+        setVoiceError(err instanceof Error ? err.message : "Could not start microphone");
+        stopListening();
+        return;
+      }
+
+      // Attach optional mic visualizer asynchronously so SpeechRecognition starts synchronously on click
+      navigator.mediaDevices
+        ?.getUserMedia({ audio: true })
+        .then((stream) => {
+          if (recognitionRef.current !== rec) {
+            stream.getTracks().forEach((t) => t.stop());
+            return;
+          }
+          micStreamRef.current = stream;
+          const ctx = ensureAudioCtx();
+          const src = ctx.createMediaStreamSource(stream);
+          const analyser = ctx.createAnalyser();
+          analyser.fftSize = 128;
+          src.connect(analyser);
+          startAnalyserLoop(analyser);
+        })
+        .catch(() => {
+          // visualizer optional
+        });
     },
     [ensureAudioCtx, startAnalyserLoop, stopListening, stopSpeaking]
   );
@@ -331,6 +353,7 @@ export function useVoiceEngine({
     isListening,
     isSpeaking,
     interimText,
+    voiceError,
     audioLevel,
     voiceBackend,
     speechSupported,

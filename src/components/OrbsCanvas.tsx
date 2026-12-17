@@ -1,30 +1,32 @@
 import React, { useEffect, useRef } from "react";
-import type { ModuleId, OrbState } from "../types";
+import type { ModuleId, OrbId, OrbState } from "../types";
 
 export interface SatelliteNode {
-  id: ModuleId | "brain" | "voice";
+  id: OrbId;
   label: string;
   color: string;
-  angleOffset: number;
 }
 
-const SATELLITES: SatelliteNode[] = [
-  { id: "brain", label: "GEMINI", color: "#a855f7", angleOffset: -Math.PI / 2 },
-  { id: "voice", label: "ELEVENLABS", color: "#f43f5e", angleOffset: -Math.PI / 2 + (Math.PI * 2) / 10 },
-  { id: "youtube", label: "YOUTUBE", color: "#ef4444", angleOffset: -Math.PI / 2 + (Math.PI * 4) / 10 },
-  { id: "calendar", label: "CALENDAR", color: "#06b6d4", angleOffset: -Math.PI / 2 + (Math.PI * 6) / 10 },
-  { id: "calls", label: "CALLS", color: "#10b981", angleOffset: -Math.PI / 2 + (Math.PI * 8) / 10 },
-  { id: "stocks", label: "STOCKS", color: "#f59e0b", angleOffset: -Math.PI / 2 + (Math.PI * 10) / 10 },
-  { id: "memory", label: "MEMORY", color: "#3b82f6", angleOffset: -Math.PI / 2 + (Math.PI * 12) / 10 },
-  { id: "instagram", label: "INSTAGRAM", color: "#ec4899", angleOffset: -Math.PI / 2 + (Math.PI * 14) / 10 },
-  { id: "indiamart", label: "INDIAMART", color: "#14b8a6", angleOffset: -Math.PI / 2 + (Math.PI * 16) / 10 },
-  { id: "tradeindia", label: "TRADEINDIA", color: "#f97316", angleOffset: -Math.PI / 2 + (Math.PI * 18) / 10 },
+export const ALL_SATELLITES: SatelliteNode[] = [
+  { id: "brain", label: "GEMINI", color: "#a855f7" },
+  { id: "voice", label: "ELEVENLABS", color: "#f43f5e" },
+  { id: "youtube", label: "YOUTUBE", color: "#ef4444" },
+  { id: "calendar", label: "CALENDAR", color: "#06b6d4" },
+  { id: "calls", label: "CALLS", color: "#10b981" },
+  { id: "stocks", label: "STOCKS", color: "#f59e0b" },
+  { id: "memory", label: "MEMORY", color: "#3b82f6" },
+  { id: "instagram", label: "INSTAGRAM", color: "#ec4899" },
+  { id: "indiamart", label: "INDIAMART", color: "#14b8a6" },
+  { id: "tradeindia", label: "TRADEINDIA", color: "#f97316" },
+  { id: "email", label: "EMAIL", color: "#818cf8" },
+  { id: "system", label: "LAPTOP", color: "#38bdf8" },
 ];
 
 interface OrbsCanvasProps {
   orbState: OrbState;
   audioLevel: number; // 0..1 combined mic / speech amplitude
   activeModule: ModuleId;
+  visibleOrbs?: OrbId[];
   pulsingNode?: string | null;
   onSelectModule: (mod: ModuleId) => void;
   onCoreClick: () => void;
@@ -51,13 +53,14 @@ export const OrbsCanvas: React.FC<OrbsCanvasProps> = ({
   orbState,
   audioLevel,
   activeModule,
+  visibleOrbs,
   pulsingNode,
   onSelectModule,
   onCoreClick,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const stateRef = useRef({ orbState, audioLevel, activeModule, pulsingNode });
-  stateRef.current = { orbState, audioLevel, activeModule, pulsingNode };
+  const stateRef = useRef({ orbState, audioLevel, activeModule, visibleOrbs, pulsingNode });
+  stateRef.current = { orbState, audioLevel, activeModule, visibleOrbs, pulsingNode };
 
   const satPositionsRef = useRef<
     Array<{ id: SatelliteNode["id"]; x: number; y: number; r: number }>
@@ -102,8 +105,13 @@ export const OrbsCanvas: React.FC<OrbsCanvasProps> = ({
       const cx = w / 2;
       const cy = h / 2;
 
-      const { orbState: curState, audioLevel: rawLevel, activeModule: curMod, pulsingNode: pulseId } =
-        stateRef.current;
+      const {
+        orbState: curState,
+        audioLevel: rawLevel,
+        activeModule: curMod,
+        visibleOrbs: curVisible,
+        pulsingNode: pulseId,
+      } = stateRef.current;
 
       smoothAudio += (rawLevel - smoothAudio) * 0.22;
       const speedMult =
@@ -257,8 +265,13 @@ export const OrbsCanvas: React.FC<OrbsCanvasProps> = ({
 
       // Satellite Capability Orbs
       const satNodes: Array<{ id: SatelliteNode["id"]; x: number; y: number; r: number }> = [];
-      SATELLITES.forEach((sat, idx) => {
-        const theta = sat.angleOffset + time * 0.14;
+      const activeSatellites = curVisible
+        ? ALL_SATELLITES.filter((s) => curVisible.includes(s.id))
+        : ALL_SATELLITES;
+      const satTotal = activeSatellites.length || 1;
+
+      activeSatellites.forEach((sat, idx) => {
+        const theta = -Math.PI / 2 + (Math.PI * 2 * idx) / satTotal + time * 0.14;
         const sx = cx + Math.cos(theta) * orbitRx;
         const sy = cy + Math.sin(theta) * orbitRy;
         const isActive = sat.id === curMod || sat.id === pulseId;

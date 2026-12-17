@@ -262,11 +262,11 @@ export const InstagramPanel: React.FC<InstagramPanelProps> = ({
                         >
                           <MessageCircle className="h-3 w-3" /> {post.comments_count ?? 0} Reply
                         </button>
-                        {post.permalink && (
+                        {post.permalink && /^https?:\/\//i.test(post.permalink) && (
                           <a
                             href={post.permalink}
                             target="_blank"
-                            rel="noreferrer"
+                            rel="noopener noreferrer"
                             className="ml-auto text-slate-400 hover:text-white"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />

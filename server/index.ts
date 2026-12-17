@@ -8,7 +8,9 @@ import {
   listChatHistory,
   runUltronTurn,
   testGeminiConnection,
+  testProviderConnection,
 } from "./services/gemini.js";
+import type { BrainProvider } from "./config.js";
 import { listElevenLabsVoices, synthesizeElevenLabs } from "./services/elevenlabs.js";
 import { searchYouTube } from "./services/youtube.js";
 import {
@@ -53,9 +55,89 @@ import {
   updateLeadStatus,
   type B2BPlatform,
 } from "./services/b2b.js";
+import {
+  deleteEmail,
+  listEmails,
+  markEmailRead,
+  saveDraftEmail,
+  sendEmail,
+  syncEmailInbox,
+  type EmailFolder,
+} from "./services/email.js";
+import {
+  controlMediaAndVolume,
+  getClipboardText,
+  getSystemTelemetry,
+  launchTarget,
+  manageWindow,
+  powerAction,
+  runGuardedPowerShell,
+  searchLocalFiles,
+  setClipboardText,
+  setScreenBrightness,
+  takeScreenshot,
+} from "./services/system.js";
+
+const cfg = getConfig();
+const ALLOWED_ORIGINS = new Set([
+  `http://localhost:${cfg.port}`,
+  `http://127.0.0.1:${cfg.port}`,
+  "http://localhost:5173",
+  "http://127.0.0.1:5173",
+]);
+
+function isLocalOrigin(raw?: string): boolean {
+  if (!raw) return false;
+  try {
+    const u = new URL(raw);
+    return ALLOWED_ORIGINS.has(u.origin);
+  } catch {
+    return false;
+  }
+}
+
+export function redactSecrets(input: string): string {
+  return input
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[REDACTED_KEY]")
+    .replace(/sk_[0-9A-Za-z]{20,}/g, "[REDACTED_KEY]")
+    .replace(/((?:access_token|glusr_crm_key|key|token|password|auth)=)[^&\s"']+/gi, "$1[REDACTED]");
+}
 
 const app = express();
-app.use(cors());
+app.disable("x-powered-by");
+
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  next();
+});
+
+app.use(
+  cors({
+    origin: (origin, cb) => {
+      if (!origin || ALLOWED_ORIGINS.has(origin)) {
+        cb(null, true);
+      } else {
+        cb(new Error("Blocked by CORS policy"));
+      }
+    },
+  })
+);
+
+// Block cross-site mutating requests (CSRF / drive-by browser calls from external websites)
+app.use("/api", (req, res, next) => {
+  if (["POST", "PUT", "PATCH", "DELETE"].includes(req.method)) {
+    const origin = req.headers.origin;
+    const referer = req.headers.referer;
+    if ((origin && !isLocalOrigin(origin)) || (!origin && referer && !isLocalOrigin(referer))) {
+      res.status(403).json({ error: "Forbidden: cross-origin API mutation blocked" });
+      return;
+    }
+  }
+  next();
+});
+
 app.use(express.json({ limit: "2mb" }));
 
 // Health & Config
@@ -75,6 +157,20 @@ app.post("/api/config", (req, res) => {
 app.post("/api/config/test-gemini", async (req, res) => {
   const result = await testGeminiConnection({
     apiKey: req.body?.apiKey ? String(req.body.apiKey) : undefined,
+    model: req.body?.model ? String(req.body.model) : undefined,
+  });
+  res.json(result);
+});
+
+app.post("/api/config/test-provider", async (req, res) => {
+  const raw = String(req.body?.provider || "gemini").toLowerCase();
+  const provider = (
+    ["gemini", "omniroute", "freellmapi", "ollama"].includes(raw) ? raw : "gemini"
+  ) as Exclude<BrainProvider, "auto">;
+  const result = await testProviderConnection({
+    provider,
+    baseUrl: req.body?.baseUrl ? String(req.body.baseUrl) : undefined,
+    apiKey: req.body?.apiKey !== undefined ? String(req.body.apiKey) : undefined,
     model: req.body?.model ? String(req.body.model) : undefined,
   });
   res.json(result);
@@ -100,10 +196,9 @@ app.post("/api/chat", async (req, res) => {
     const result = await runUltronTurn(message);
     res.json(result);
   } catch (err) {
-    console.error("Chat error:", err);
-    res.status(500).json({
-      error: err instanceof Error ? err.message : "Failed to process turn",
-    });
+    const safeMsg = redactSecrets(err instanceof Error ? err.message : "Failed to process turn");
+    console.error("Chat error:", safeMsg);
+    res.status(500).json({ error: safeMsg });
   }
 });
 
@@ -412,6 +507,187 @@ app.delete("/api/b2b/leads/:id", (req, res) => {
   res.json({ deleted: deleteLead(Number(req.params.id)) });
 });
 
+// Email
+app.get("/api/email", (req, res) => {
+  const folder = req.query.folder ? (String(req.query.folder) as EmailFolder) : undefined;
+  const q = req.query.q ? String(req.query.q) : undefined;
+  res.json({ emails: listEmails(folder, q) });
+});
+
+app.post("/api/email/sync", async (_req, res) => {
+  try {
+    const result = await syncEmailInbox(15);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Inbox sync failed",
+    });
+  }
+});
+
+app.post("/api/email/draft", (req, res) => {
+  const to = String(req.body?.to || "").trim();
+  const subject = String(req.body?.subject || "").trim();
+  const body = String(req.body?.body || "").trim();
+  if (!subject && !body) {
+    res.status(400).json({ error: "Subject or body is required" });
+    return;
+  }
+  const email = saveDraftEmail({ to, subject, body });
+  res.json({ email });
+});
+
+app.post("/api/email/send", async (req, res) => {
+  try {
+    const to = String(req.body?.to || "").trim();
+    const subject = String(req.body?.subject || "").trim();
+    const body = String(req.body?.body || "").trim();
+    if (!to || (!subject && !body)) {
+      res.status(400).json({ error: "Recipient and message are required" });
+      return;
+    }
+    const result = await sendEmail({ to, subject, body });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Failed to send email",
+    });
+  }
+});
+
+app.post("/api/email/:id/read", (req, res) => {
+  res.json({ updated: markEmailRead(Number(req.params.id)) });
+});
+
+app.delete("/api/email/:id", (req, res) => {
+  res.json({ deleted: deleteEmail(Number(req.params.id)) });
+});
+
+// Laptop / System Control
+app.get("/api/system/telemetry", async (_req, res) => {
+  try {
+    const telemetry = await getSystemTelemetry();
+    res.json({ telemetry });
+  } catch (err) {
+    res.status(500).json({
+      error: err instanceof Error ? err.message : "Failed to read telemetry",
+    });
+  }
+});
+
+app.post("/api/system/launch", async (req, res) => {
+  try {
+    const target = String(req.body?.target || "").trim();
+    const result = await launchTarget(target);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Launch failed",
+    });
+  }
+});
+
+app.post("/api/system/media", async (req, res) => {
+  try {
+    const action = String(req.body?.action || "mute");
+    const value = typeof req.body?.value === "number" ? req.body.value : undefined;
+    const result =
+      action === "brightness"
+        ? await setScreenBrightness(value ?? 70)
+        : await controlMediaAndVolume({
+            action: action as
+              | "mute"
+              | "volume_up"
+              | "volume_down"
+              | "set_volume"
+              | "play_pause"
+              | "next_track"
+              | "prev_track",
+            value,
+          });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Media action failed",
+    });
+  }
+});
+
+app.post("/api/system/window", async (req, res) => {
+  try {
+    const action = req.body?.action === "close" ? "close" : "focus";
+    const processName = String(req.body?.processName || "");
+    const result = await manageWindow({ action, processName });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Window action failed",
+    });
+  }
+});
+
+app.post("/api/system/power", async (req, res) => {
+  try {
+    const action = String(req.body?.action || "lock");
+    if (action === "screenshot") {
+      const shot = await takeScreenshot();
+      res.json({ message: `Screenshot saved to ${shot.path}`, ...shot });
+      return;
+    }
+    const result = await powerAction({
+      action: action as "lock" | "sleep" | "shutdown" | "restart",
+      confirm: Boolean(req.body?.confirm),
+    });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Power action failed",
+    });
+  }
+});
+
+app.get("/api/system/files", (req, res) => {
+  const q = String(req.query.q || "");
+  const folder = req.query.folder ? String(req.query.folder) : undefined;
+  res.json({ files: searchLocalFiles(q, folder) });
+});
+
+app.get("/api/system/clipboard", async (_req, res) => {
+  try {
+    const text = await getClipboardText();
+    res.json({ text });
+  } catch {
+    res.json({ text: "" });
+  }
+});
+
+app.post("/api/system/clipboard", async (req, res) => {
+  try {
+    await setClipboardText(String(req.body?.text || ""));
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "Clipboard write failed",
+    });
+  }
+});
+
+app.post("/api/system/shell", async (req, res) => {
+  try {
+    const command = String(req.body?.command || "").trim();
+    if (!command) {
+      res.status(400).json({ error: "command is required" });
+      return;
+    }
+    const result = await runGuardedPowerShell(command);
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : "PowerShell execution failed",
+    });
+  }
+});
+
 // Production static serving if dist/ exists
 const distDir = path.resolve(process.cwd(), "dist");
 if (fs.existsSync(distDir)) {
@@ -421,7 +697,21 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-const cfg = getConfig();
-app.listen(cfg.port, () => {
-  console.log(`ULTRON Neural Core online at http://localhost:${cfg.port}`);
+app.use(
+  (
+    err: Error,
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+  ) => {
+    if (err?.message === "Blocked by CORS policy") {
+      res.status(403).json({ error: "Forbidden: origin not allowed" });
+      return;
+    }
+    next(err);
+  }
+);
+
+app.listen(cfg.port, "127.0.0.1", () => {
+  console.log(`ULTRON Neural Core online at http://127.0.0.1:${cfg.port}`);
 });

@@ -7,6 +7,8 @@ import {
   Cpu,
   Globe,
   Instagram,
+  Laptop,
+  Mail,
   Mic,
   MicOff,
   Phone,
@@ -28,6 +30,8 @@ import { StocksPanel } from "./components/StocksPanel";
 import { MemoryPanel } from "./components/MemoryPanel";
 import { InstagramPanel } from "./components/InstagramPanel";
 import { B2BPanel } from "./components/B2BPanel";
+import { EmailPanel } from "./components/EmailPanel";
+import { SystemPanel } from "./components/SystemPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { useVoiceEngine } from "./hooks/useVoiceEngine";
 import type {
@@ -38,12 +42,14 @@ import type {
   CallLog,
   ChatMessage,
   Contact,
+  EmailMessage,
   InstagramOverview,
   MemoryItem,
   ModuleId,
   OrbState,
   PublicConfig,
   StockQuote,
+  SystemTelemetry,
   YouTubeVideo,
 } from "./types";
 
@@ -61,20 +67,31 @@ const MODULE_TABS: Array<{
   { id: "instagram", label: "Insta", icon: Instagram, accent: "text-pink-400" },
   { id: "indiamart", label: "IndiaMART", icon: Building2, accent: "text-teal-400" },
   { id: "tradeindia", label: "TradeIN", icon: Globe, accent: "text-orange-400" },
+  { id: "email", label: "Email", icon: Mail, accent: "text-indigo-400" },
+  { id: "system", label: "Laptop", icon: Laptop, accent: "text-sky-400" },
 ];
 
 const QUICK_PROMPTS = [
-  "Check NVDA and AAPL stock",
-  "Play cyberpunk synthwave on YouTube",
-  "Sync IndiaMART leads",
-  "Check TradeIndia inquiries",
-  "Draft an Instagram post about AI",
+  "Open Chrome",
+  "Check laptop CPU and battery",
+  "Check NVDA stock",
+  "Play synthwave on YouTube",
+  "Check my email inbox",
 ];
 
 export function App() {
   const [config, setConfig] = useState<PublicConfig>({
+    brainProvider: "auto",
     geminiConfigured: false,
     geminiModel: "gemini-3.5-flash-lite",
+    omnirouteBaseUrl: "http://localhost:20128/v1",
+    omnirouteModel: "auto",
+    omnirouteApiKeySet: false,
+    freellmapiBaseUrl: "http://127.0.0.1:31415/v1",
+    freellmapiModel: "auto",
+    freellmapiApiKeySet: false,
+    ollamaBaseUrl: "http://localhost:11434/v1",
+    ollamaModel: "llama3.2",
     elevenLabsConfigured: false,
     elevenLabsVoiceId: "JBFqnCBsd6RMkjVDRZzb",
     elevenLabsModelId: "eleven_flash_v2_5",
@@ -82,6 +99,7 @@ export function App() {
     twilioConfigured: false,
     twilioPhoneNumber: "",
   });
+  const [lastEngine, setLastEngine] = useState<string>("");
 
   const [activeModule, setActiveModule] = useState<ModuleId>("stocks");
   const [pulsingNode, setPulsingNode] = useState<string | null>(null);
@@ -109,13 +127,15 @@ export function App() {
   });
   const [indiamartLeads, setIndiamartLeads] = useState<B2BLead[]>([]);
   const [tradeindiaLeads, setTradeindiaLeads] = useState<B2BLead[]>([]);
+  const [emails, setEmails] = useState<EmailMessage[]>([]);
+  const [telemetry, setTelemetry] = useState<SystemTelemetry | null>(null);
   const [clock, setClock] = useState(() => new Date().toLocaleTimeString());
 
   const chatEndRef = useRef<HTMLDivElement | null>(null);
 
   const loadAllModules = useCallback(async () => {
     try {
-      const [cfgRes, histRes, calRes, callsRes, stocksRes, memRes, igRes, imRes, tiRes] =
+      const [cfgRes, histRes, calRes, callsRes, stocksRes, memRes, igRes, imRes, tiRes, emRes, sysRes] =
         await Promise.all([
           fetch("/api/config").then((r) => r.json()),
           fetch("/api/chat/history").then((r) => r.json()),
@@ -126,6 +146,8 @@ export function App() {
           fetch("/api/instagram").then((r) => r.json()),
           fetch("/api/b2b/indiamart/leads").then((r) => r.json()),
           fetch("/api/b2b/tradeindia/leads").then((r) => r.json()),
+          fetch("/api/email").then((r) => r.json()),
+          fetch("/api/system/telemetry").then((r) => r.json()),
         ]);
       setConfig(cfgRes);
       setMessages(histRes.messages || []);
@@ -137,6 +159,8 @@ export function App() {
       setInstagram(igRes);
       setIndiamartLeads(imRes.leads || []);
       setTradeindiaLeads(tiRes.leads || []);
+      setEmails(emRes.emails || []);
+      if (sysRes.telemetry) setTelemetry(sysRes.telemetry);
     } catch (err) {
       console.error("Failed loading initial telemetry:", err);
     }
@@ -214,6 +238,18 @@ export function App() {
         .then((d) => setTradeindiaLeads(d.leads || []))
         .catch(() => {});
     }
+    if (!mod || mod === "email") {
+      fetch("/api/email")
+        .then((r) => r.json())
+        .then((d) => setEmails(d.emails || []))
+        .catch(() => {});
+    }
+    if (!mod || mod === "system") {
+      fetch("/api/system/telemetry")
+        .then((r) => r.json())
+        .then((d) => d.telemetry && setTelemetry(d.telemetry))
+        .catch(() => {});
+    }
   }, []);
 
   const handleDialTarget = useCallback(
@@ -269,9 +305,16 @@ export function App() {
           id: `a-${Date.now()}`,
           role: "assistant",
           content: data.reply,
+          engine: data.engine,
+          model: data.model,
           toolCalls: data.toolTraces || [],
           createdAt: new Date().toISOString(),
         };
+        if (data.engine) {
+          setLastEngine(
+            data.model ? `${data.engine.toUpperCase()} (${data.model})` : data.engine.toUpperCase()
+          );
+        }
         setMessages((prev) => [...prev, assistantMsg]);
 
         // Apply HUD side effects
@@ -323,6 +366,17 @@ export function App() {
           ? "listening"
           : "idle";
 
+  const visibleModuleTabs =
+    config.visibleOrbs && config.visibleOrbs.some((id) => MODULE_TABS.some((t) => t.id === id))
+      ? MODULE_TABS.filter((t) => config.visibleOrbs!.includes(t.id))
+      : MODULE_TABS;
+
+  useEffect(() => {
+    if (!visibleModuleTabs.some((t) => t.id === activeModule) && visibleModuleTabs[0]) {
+      setActiveModule(visibleModuleTabs[0].id);
+    }
+  }, [activeModule, visibleModuleTabs]);
+
   const handleCoreOrbClick = () => {
     if (voice.isSpeaking) {
       voice.stopSpeaking();
@@ -371,16 +425,21 @@ export function App() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono-tech text-[10px] ring-1 ${
-                config.geminiConfigured
+            <button
+              onClick={() => setSettingsOpen(true)}
+              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono-tech text-[10px] ring-1 transition ${
+                config.brainProvider !== "auto" || config.geminiConfigured
                   ? "bg-purple-500/15 text-purple-200 ring-purple-500/35"
                   : "bg-amber-500/10 text-amber-300 ring-amber-500/30"
               }`}
+              title="Configure Brain Provider (Auto / Gemini / OmniRoute / FreeLLMAPI / Ollama)"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-current" />
-              {config.geminiConfigured ? `GEMINI (${config.geminiModel})` : "LOCAL ROUTER"}
-            </span>
+              {lastEngine ||
+                (config.brainProvider === "auto"
+                  ? "BRAIN: AUTO"
+                  : `${config.brainProvider.toUpperCase()}`)}
+            </button>
 
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-mono-tech text-[10px] ring-1 ${
@@ -454,16 +513,24 @@ export function App() {
                 orbState={orbState}
                 audioLevel={voice.audioLevel}
                 activeModule={activeModule}
+                visibleOrbs={config.visibleOrbs}
                 pulsingNode={pulsingNode}
                 onSelectModule={(mod) => setActiveModule(mod)}
                 onCoreClick={handleCoreOrbClick}
               />
             </div>
 
-            {/* Live Transcript Overlay */}
-            {(voice.interimText || voice.isListening) && (
-              <div className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border border-cyan-400/40 bg-slate-950/85 px-4 py-1.5 text-xs text-cyan-200 backdrop-blur-md">
-                {voice.interimText ||
+            {/* Live Transcript / Voice Error Overlay */}
+            {(voice.interimText || voice.isListening || voice.voiceError) && (
+              <div
+                className={`pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full border px-4 py-1.5 text-xs backdrop-blur-md ${
+                  voice.voiceError
+                    ? "border-rose-400/50 bg-rose-950/85 text-rose-200"
+                    : "border-cyan-400/40 bg-slate-950/85 text-cyan-200"
+                }`}
+              >
+                {voice.voiceError ||
+                  voice.interimText ||
                   (wakeWordEnabled
                     ? 'Listening for "Ultron..."'
                     : "Listening — speak your command...")}
@@ -606,15 +673,15 @@ export function App() {
 
         {/* Right: Orbit-Linked Capability Module Dock */}
         <aside className="hud-panel flex h-[700px] flex-col overflow-hidden rounded-2xl lg:col-span-5 lg:h-[calc(100vh-92px)]">
-          <div className="grid grid-cols-4 border-b border-white/8 bg-slate-950/60 p-1.5 sm:grid-cols-8">
-            {MODULE_TABS.map((tab) => {
+          <div className="flex flex-wrap gap-1 border-b border-white/8 bg-slate-950/60 p-1.5">
+            {visibleModuleTabs.map((tab) => {
               const Icon = tab.icon;
               const active = activeModule === tab.id;
               return (
                 <button
                   key={tab.id}
                   onClick={() => setActiveModule(tab.id)}
-                  className={`flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-mono-tech uppercase transition ${
+                  className={`flex min-w-[68px] flex-1 flex-col items-center justify-center gap-1 rounded-xl py-2 text-[10px] font-mono-tech uppercase transition ${
                     active
                       ? "bg-white/10 text-white shadow-inner ring-1 ring-white/15"
                       : "text-slate-400 hover:bg-white/5 hover:text-slate-200"
@@ -816,6 +883,119 @@ export function App() {
                 />
               );
             })()}
+
+            {activeModule === "email" && (
+              <EmailPanel
+                emails={emails}
+                configured={Boolean(config.emailConfigured)}
+                emailUser={config.emailUser}
+                onSyncInbox={async () => {
+                  const res = await fetch("/api/email/sync", { method: "POST" });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Sync failed");
+                  await refreshModuleData("email");
+                  return data;
+                }}
+                onSendEmail={async (payload) => {
+                  const res = await fetch("/api/email/send", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Send failed");
+                  await refreshModuleData("email");
+                  return data;
+                }}
+                onSaveDraft={async (payload) => {
+                  await fetch("/api/email/draft", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(payload),
+                  });
+                  await refreshModuleData("email");
+                }}
+                onMarkRead={async (id) => {
+                  await fetch(`/api/email/${id}/read`, { method: "POST" });
+                  await refreshModuleData("email");
+                }}
+                onDeleteEmail={async (id) => {
+                  await fetch(`/api/email/${id}`, { method: "DELETE" });
+                  await refreshModuleData("email");
+                }}
+              />
+            )}
+
+            {activeModule === "system" && (
+              <SystemPanel
+                telemetry={telemetry}
+                shellEnabled={Boolean(config.systemShellEnabled)}
+                onRefresh={() => refreshModuleData("system")}
+                onLaunch={async (target) => {
+                  const res = await fetch("/api/system/launch", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ target }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Launch failed");
+                }}
+                onMedia={async (action, value) => {
+                  const res = await fetch("/api/system/media", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action, value }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Media action failed");
+                }}
+                onWindowAction={async (action, processName) => {
+                  const res = await fetch("/api/system/window", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action, processName }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Window action failed");
+                }}
+                onPowerAction={async (action) => {
+                  const res = await fetch("/api/system/power", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ action }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Power action failed");
+                  return data;
+                }}
+                onSearchFiles={async (query) => {
+                  const data = await fetch(
+                    `/api/system/files?q=${encodeURIComponent(query)}`
+                  ).then((r) => r.json());
+                  return data.files || [];
+                }}
+                onToggleShell={async (enabled) => {
+                  const updated = await fetch("/api/config", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      SYSTEM_SHELL_ENABLED: enabled ? "true" : "false",
+                    }),
+                  }).then((r) => r.json());
+                  setConfig(updated);
+                }}
+                onRunShell={async (command) => {
+                  const res = await fetch("/api/system/shell", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ command }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || "Command failed");
+                  return data;
+                }}
+              />
+            )}
           </div>
         </aside>
       </main>

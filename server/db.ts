@@ -101,6 +101,20 @@ db.exec(`
     created_at TEXT NOT NULL,
     UNIQUE(platform, external_id)
   );
+
+  CREATE TABLE IF NOT EXISTS emails (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    folder TEXT NOT NULL DEFAULT 'inbox',
+    external_uid TEXT DEFAULT '',
+    from_addr TEXT NOT NULL DEFAULT '',
+    to_addr TEXT NOT NULL DEFAULT '',
+    subject TEXT NOT NULL DEFAULT '(No subject)',
+    body TEXT NOT NULL DEFAULT '',
+    is_read INTEGER NOT NULL DEFAULT 0,
+    delivery_mode TEXT NOT NULL DEFAULT 'local',
+    created_at TEXT NOT NULL,
+    UNIQUE(folder, external_uid)
+  );
 `);
 
 function seedIfEmpty() {

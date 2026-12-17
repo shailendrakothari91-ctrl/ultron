@@ -78,20 +78,25 @@ export function deleteDraft(id: number): boolean {
 }
 
 async function igFetch<T>(url: string, init?: RequestInit): Promise<T> {
-  const resp = await fetch(url, {
-    ...init,
-    signal: AbortSignal.timeout(10000),
-  });
-  const json = (await resp.json()) as T & {
-    error?: { message?: string; code?: number };
-  };
-  if (!resp.ok || (json as { error?: { message?: string } }).error) {
-    const errMsg =
-      (json as { error?: { message?: string } }).error?.message ||
-      `Instagram API error (${resp.status})`;
-    throw new Error(errMsg);
+  try {
+    const resp = await fetch(url, {
+      ...init,
+      signal: AbortSignal.timeout(10000),
+    });
+    const json = (await resp.json()) as T & {
+      error?: { message?: string; code?: number };
+    };
+    if (!resp.ok || (json as { error?: { message?: string } }).error) {
+      const errMsg =
+        (json as { error?: { message?: string } }).error?.message ||
+        `Instagram API error (${resp.status})`;
+      throw new Error(errMsg);
+    }
+    return json;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Instagram request failed";
+    throw new Error(msg.replace(/access_token=[^&\s"']+/gi, "access_token=[REDACTED]"));
   }
-  return json;
 }
 
 export async function getInstagramOverview(): Promise<{

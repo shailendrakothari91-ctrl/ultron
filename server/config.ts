@@ -3,10 +3,41 @@ import { db } from "./db.js";
 
 dotenv.config();
 
+export type BrainProvider =
+  | "auto"
+  | "gemini"
+  | "omniroute"
+  | "freellmapi"
+  | "ollama";
+
+export const ALL_ORB_IDS = [
+  "brain",
+  "voice",
+  "youtube",
+  "calendar",
+  "calls",
+  "stocks",
+  "memory",
+  "instagram",
+  "indiamart",
+  "tradeindia",
+  "email",
+  "system",
+] as const;
+
 export interface AppConfig {
   port: number;
+  brainProvider: BrainProvider;
   geminiApiKey: string;
   geminiModel: string;
+  omnirouteBaseUrl: string;
+  omnirouteApiKey: string;
+  omnirouteModel: string;
+  freellmapiBaseUrl: string;
+  freellmapiApiKey: string;
+  freellmapiModel: string;
+  ollamaBaseUrl: string;
+  ollamaModel: string;
   elevenLabsApiKey: string;
   elevenLabsVoiceId: string;
   elevenLabsModelId: string;
@@ -20,11 +51,29 @@ export interface AppConfig {
   tradeindiaUserId: string;
   tradeindiaProfileId: string;
   tradeindiaApiKey: string;
+  emailUser: string;
+  emailPass: string;
+  emailFromName: string;
+  emailSmtpHost: string;
+  emailSmtpPort: number;
+  emailImapHost: string;
+  emailImapPort: number;
+  systemShellEnabled: boolean;
+  visibleOrbs: string[];
 }
 
 const SETTING_KEYS = [
+  "BRAIN_PROVIDER",
   "GEMINI_API_KEY",
   "GEMINI_MODEL",
+  "OMNIROUTE_BASE_URL",
+  "OMNIROUTE_API_KEY",
+  "OMNIROUTE_MODEL",
+  "FREELLMAPI_BASE_URL",
+  "FREELLMAPI_API_KEY",
+  "FREELLMAPI_MODEL",
+  "OLLAMA_BASE_URL",
+  "OLLAMA_MODEL",
   "ELEVENLABS_API_KEY",
   "ELEVENLABS_VOICE_ID",
   "ELEVENLABS_MODEL_ID",
@@ -38,6 +87,15 @@ const SETTING_KEYS = [
   "TRADEINDIA_USER_ID",
   "TRADEINDIA_PROFILE_ID",
   "TRADEINDIA_API_KEY",
+  "EMAIL_USER",
+  "EMAIL_PASS",
+  "EMAIL_FROM_NAME",
+  "EMAIL_SMTP_HOST",
+  "EMAIL_SMTP_PORT",
+  "EMAIL_IMAP_HOST",
+  "EMAIL_IMAP_PORT",
+  "SYSTEM_SHELL_ENABLED",
+  "VISIBLE_ORBS",
 ] as const;
 
 function readDbSettings(): Record<string, string> {
@@ -59,10 +117,44 @@ export function getConfig(): AppConfig {
   const pick = (key: string, fallback = "") =>
     (saved[key] !== undefined && saved[key] !== "" ? saved[key] : process.env[key]) || fallback;
 
+  const rawProvider = pick("BRAIN_PROVIDER", "auto").toLowerCase();
+  const brainProvider = (
+    ["auto", "gemini", "omniroute", "freellmapi", "ollama"].includes(rawProvider)
+      ? rawProvider
+      : "auto"
+  ) as BrainProvider;
+
+  const rawVisibleOrbs = pick("VISIBLE_ORBS", "");
+  let visibleOrbs: string[] = [...ALL_ORB_IDS];
+  if (rawVisibleOrbs) {
+    try {
+      const parsed = JSON.parse(rawVisibleOrbs);
+      if (Array.isArray(parsed)) {
+        visibleOrbs = parsed.map(String).filter((id) =>
+          (ALL_ORB_IDS as readonly string[]).includes(id)
+        );
+      }
+    } catch {
+      visibleOrbs = rawVisibleOrbs
+        .split(",")
+        .map((s) => s.trim())
+        .filter((id) => (ALL_ORB_IDS as readonly string[]).includes(id));
+    }
+  }
+
   return {
     port: Number(process.env.PORT || 4100),
+    brainProvider,
     geminiApiKey: pick("GEMINI_API_KEY"),
     geminiModel: pick("GEMINI_MODEL", DEFAULT_GEMINI_MODEL),
+    omnirouteBaseUrl: pick("OMNIROUTE_BASE_URL", "http://localhost:20128/v1"),
+    omnirouteApiKey: pick("OMNIROUTE_API_KEY"),
+    omnirouteModel: pick("OMNIROUTE_MODEL", "auto"),
+    freellmapiBaseUrl: pick("FREELLMAPI_BASE_URL", "http://127.0.0.1:31415/v1"),
+    freellmapiApiKey: pick("FREELLMAPI_API_KEY"),
+    freellmapiModel: pick("FREELLMAPI_MODEL", "auto"),
+    ollamaBaseUrl: pick("OLLAMA_BASE_URL", "http://localhost:11434/v1"),
+    ollamaModel: pick("OLLAMA_MODEL", "llama3.2"),
     elevenLabsApiKey: pick("ELEVENLABS_API_KEY"),
     elevenLabsVoiceId: pick("ELEVENLABS_VOICE_ID", "JBFqnCBsd6RMkjVDRZzb"),
     elevenLabsModelId: pick("ELEVENLABS_MODEL_ID", "eleven_flash_v2_5"),
@@ -76,14 +168,32 @@ export function getConfig(): AppConfig {
     tradeindiaUserId: pick("TRADEINDIA_USER_ID"),
     tradeindiaProfileId: pick("TRADEINDIA_PROFILE_ID"),
     tradeindiaApiKey: pick("TRADEINDIA_API_KEY"),
+    emailUser: pick("EMAIL_USER"),
+    emailPass: pick("EMAIL_PASS"),
+    emailFromName: pick("EMAIL_FROM_NAME", "Ultron Assistant"),
+    emailSmtpHost: pick("EMAIL_SMTP_HOST", "smtp.gmail.com"),
+    emailSmtpPort: Number(pick("EMAIL_SMTP_PORT", "465")),
+    emailImapHost: pick("EMAIL_IMAP_HOST", "imap.gmail.com"),
+    emailImapPort: Number(pick("EMAIL_IMAP_PORT", "993")),
+    systemShellEnabled: pick("SYSTEM_SHELL_ENABLED", "false") === "true",
+    visibleOrbs,
   };
 }
 
 export function getPublicConfig() {
   const cfg = getConfig();
   return {
+    brainProvider: cfg.brainProvider,
     geminiConfigured: Boolean(cfg.geminiApiKey),
     geminiModel: cfg.geminiModel,
+    omnirouteBaseUrl: cfg.omnirouteBaseUrl,
+    omnirouteModel: cfg.omnirouteModel,
+    omnirouteApiKeySet: Boolean(cfg.omnirouteApiKey),
+    freellmapiBaseUrl: cfg.freellmapiBaseUrl,
+    freellmapiModel: cfg.freellmapiModel,
+    freellmapiApiKeySet: Boolean(cfg.freellmapiApiKey),
+    ollamaBaseUrl: cfg.ollamaBaseUrl,
+    ollamaModel: cfg.ollamaModel,
     elevenLabsConfigured: Boolean(cfg.elevenLabsApiKey),
     elevenLabsVoiceId: cfg.elevenLabsVoiceId,
     elevenLabsModelId: cfg.elevenLabsModelId,
@@ -98,6 +208,15 @@ export function getPublicConfig() {
     tradeindiaConfigured: Boolean(
       cfg.tradeindiaUserId && cfg.tradeindiaProfileId && cfg.tradeindiaApiKey
     ),
+    emailConfigured: Boolean(cfg.emailUser && cfg.emailPass && cfg.emailSmtpHost),
+    emailUser: cfg.emailUser,
+    emailFromName: cfg.emailFromName,
+    emailSmtpHost: cfg.emailSmtpHost,
+    emailSmtpPort: cfg.emailSmtpPort,
+    emailImapHost: cfg.emailImapHost,
+    emailImapPort: cfg.emailImapPort,
+    systemShellEnabled: cfg.systemShellEnabled,
+    visibleOrbs: cfg.visibleOrbs,
   };
 }
 

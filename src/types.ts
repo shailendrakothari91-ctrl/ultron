@@ -8,7 +8,11 @@ export type ModuleId =
   | "memory"
   | "instagram"
   | "indiamart"
-  | "tradeindia";
+  | "tradeindia"
+  | "email"
+  | "system";
+
+export type OrbId = ModuleId | "brain" | "voice";
 
 export interface ToolExecutionTrace {
   id: string;
@@ -19,17 +23,35 @@ export interface ToolExecutionTrace {
   status: "success" | "error";
 }
 
+export type BrainProvider =
+  | "auto"
+  | "gemini"
+  | "omniroute"
+  | "freellmapi"
+  | "ollama";
+
 export interface ChatMessage {
   id: string | number;
   role: "user" | "assistant";
   content: string;
+  engine?: string;
+  model?: string;
   toolCalls?: ToolExecutionTrace[];
   createdAt: string;
 }
 
 export interface PublicConfig {
+  brainProvider: BrainProvider;
   geminiConfigured: boolean;
   geminiModel: string;
+  omnirouteBaseUrl: string;
+  omnirouteModel: string;
+  omnirouteApiKeySet: boolean;
+  freellmapiBaseUrl: string;
+  freellmapiModel: string;
+  freellmapiApiKeySet: boolean;
+  ollamaBaseUrl: string;
+  ollamaModel: string;
   elevenLabsConfigured: boolean;
   elevenLabsVoiceId: string;
   elevenLabsModelId: string;
@@ -40,6 +62,15 @@ export interface PublicConfig {
   instagramAccountId?: string;
   indiamartConfigured?: boolean;
   tradeindiaConfigured?: boolean;
+  emailConfigured?: boolean;
+  emailUser?: string;
+  emailFromName?: string;
+  emailSmtpHost?: string;
+  emailSmtpPort?: number;
+  emailImapHost?: string;
+  emailImapPort?: number;
+  systemShellEnabled?: boolean;
+  visibleOrbs?: OrbId[];
 }
 
 export interface YouTubeVideo {
@@ -184,4 +215,45 @@ export interface B2BLead {
   status: string;
   inquiry_time: string;
   created_at: string;
+}
+
+export type EmailFolder = "inbox" | "sent" | "draft";
+
+export interface EmailMessage {
+  id: number;
+  folder: EmailFolder;
+  external_uid: string;
+  from_addr: string;
+  to_addr: string;
+  subject: string;
+  body: string;
+  is_read: number;
+  delivery_mode: string;
+  created_at: string;
+}
+
+export interface SystemTelemetry {
+  hostname: string;
+  username: string;
+  platform: string;
+  release: string;
+  uptimeHours: number;
+  cpuModel: string;
+  cpuCores: number;
+  cpuUsagePercent: number;
+  ramUsedGB: number;
+  ramTotalGB: number;
+  ramPercent: number;
+  diskFreeGB: number | null;
+  diskTotalGB: number | null;
+  batteryPercent: number | null;
+  batteryCharging: boolean | null;
+  openWindows: Array<{ pid: number; processName: string; title: string }>;
+}
+
+export interface FileMatch {
+  name: string;
+  path: string;
+  sizeKB: number;
+  modifiedAt: string;
 }

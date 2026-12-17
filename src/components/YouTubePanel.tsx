@@ -51,13 +51,13 @@ export const YouTubePanel: React.FC<YouTubePanelProps> = ({
         </button>
       </form>
 
-      {activeVideo ? (
+      {activeVideo && /^[a-zA-Z0-9_-]{6,20}$/.test(activeVideo.videoId) ? (
         <div className="overflow-hidden rounded-xl border border-rose-500/30 bg-black">
           <div className="aspect-video w-full">
             <iframe
               key={activeVideo.videoId}
               className="h-full w-full"
-              src={`https://www.youtube.com/embed/${activeVideo.videoId}?autoplay=1&rel=0`}
+              src={`https://www.youtube.com/embed/${encodeURIComponent(activeVideo.videoId)}?autoplay=1&rel=0`}
               title={activeVideo.title}
               allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
               allowFullScreen
@@ -68,15 +68,17 @@ export const YouTubePanel: React.FC<YouTubePanelProps> = ({
               <p className="truncate text-xs font-semibold text-white">{activeVideo.title}</p>
               <p className="truncate text-[11px] text-slate-400">{activeVideo.channel}</p>
             </div>
-            <a
-              href={activeVideo.url}
-              target="_blank"
-              rel="noreferrer"
-              className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
-              title="Open in YouTube"
-            >
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
+            {/^https?:\/\//i.test(activeVideo.url) && (
+              <a
+                href={activeVideo.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-white/10 hover:text-white"
+                title="Open in YouTube"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
           </div>
         </div>
       ) : (

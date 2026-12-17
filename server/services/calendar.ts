@@ -124,15 +124,18 @@ export function exportEventsIcs(): string {
     "PRODID:-//ULTRON AI//Calendar//EN",
   ];
   for (const ev of events) {
+    const cleanLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
     lines.push(
       "BEGIN:VEVENT",
       `UID:ultron-event-${ev.id}@ultron.local`,
       `DTSTAMP:${toIcsDate(ev.created_at)}`,
       `DTSTART:${toIcsDate(ev.start_time)}`,
       `DTEND:${toIcsDate(ev.end_time)}`,
-      `SUMMARY:${ev.title.replace(/\n/g, " ")}`,
-      ...(ev.location ? [`LOCATION:${ev.location.replace(/\n/g, " ")}`] : []),
-      ...(ev.description ? [`DESCRIPTION:${ev.description.replace(/\n/g, "\\n")}`] : []),
+      `SUMMARY:${cleanLine(ev.title)}`,
+      ...(ev.location ? [`LOCATION:${cleanLine(ev.location)}`] : []),
+      ...(ev.description
+        ? [`DESCRIPTION:${ev.description.replace(/\r/g, "").replace(/\n/g, "\\n")}`]
+        : []),
       "END:VEVENT"
     );
   }
